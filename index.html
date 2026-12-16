@@ -223,6 +223,7 @@ function loadProfile(pid) {
   let raw = LS.get(KEY);
   if (!raw && isNew && L.length === 1 && LS.get(BASE)) { raw = LS.get(BASE); LS.set(KEY, raw); LS.del(BASE); } // oude voortgang (van vóór de spelers) gaat naar de eerste speler
   try { const x = JSON.parse(raw || "null"); if (x && x.items) S = Object.assign(S, x); } catch (e) {}
+  for (const k in S.items) { const x = S.items[k]; if (x.b === 1 && !x.w && x.c) x.b = 2; }
   LS.set(LKEY, pid); fixS(); syncProfile(pid);
 }
 let dbRef = null, wt = null, wq = Promise.resolve();
@@ -248,15 +249,24 @@ function logAnswer(first, ok) {
 // Leitner: vak 0 (nieuw) – 5 (zeker gekend)
 function grade(k, ok, first) {
   const x = it(k); x.n++; x.t = Date.now();
-  if (ok) { x.c++; if (first) x.b = Math.min(5, Math.max(1, x.b + 1)); else x.b = Math.max(1, x.b); }
+  if (ok) { x.c++; if (first) x.b = Math.min(5, Math.max(2, x.b + 1)); else x.b = Math.max(1, x.b); }
   else { x.w++; x.b = 1; }
+  x.l = ok && first;
   logAnswer(first, ok); save();
 }
-const W = [3, 6, 3.5, 1.6, 0.7, 0.25];
+// vak 0 = nieuw, 1 = fout gehad, 2..5 = juist (hoe hoger, hoe zekerder)
+const W = [4, 6, 1.2, 0.6, 0.3, 0.12];
+const prio = k => {
+  const x = it(k); let w = W[x.b];
+  const min = x.t ? (Date.now() - x.t) / 60000 : 1e9;
+  if (x.b >= 2 && min < 45) w *= 0.08;       // net juist beantwoord: even met rust laten
+  else if (x.b === 1 && min < 3) w *= 0.5;   // net fout: komt terug, maar niet meteen
+  return w;
+};
 function choose(n, avoid) {
   const all = []; for (const id of IDS) for (const s of SKS) all.push(id + ":" + s);
   const used = new Set(), out = [];
-  const pool = all.map(k => ({ k, w: W[it(k).b] * (0.5 + Math.random()) }));
+  const pool = all.map(k => ({ k, w: prio(k) * (0.4 + Math.random()) }));
   pool.sort((a, b) => b.w - a.w);
   for (const p of pool) { const id = p.k.split(":")[0]; if (used.has(id) || (avoid && avoid.has(p.k))) continue; used.add(id); out.push(p.k); if (out.length >= n) break; }
   return shuffle(out);
@@ -329,7 +339,7 @@ function profileScreen(msg = "") {
   const L = profiles(), last = LS.get(LKEY);
   const known = pid => { try { const x = JSON.parse(LS.get(BASE + ":" + pid) || "null"); if (!x || !x.items) return 0; return IDS.filter(id => SKS.every(k => (x.items[id + ":" + k] || {}).b >= 3)).length; } catch (e) { return 0; } };
   app.innerHTML = `<section class="panel homep"><h2>Wie speelt er?</h2>${msg ? `<p class="okmsg">${msg}</p>` : ""}
-  <div class="login"><label>Klas<input id="klas" maxlength="5" autocomplete="off" placeholder="bv. 6B" value="${last ? esc(last.split("-")[0]) : ""}"></label><label>Nummer<input id="nr" type="number" min="1" max="40" inputmode="numeric" placeholder="bv. 14"></label></div>
+  <div class="login"><label>Klas<input id="klas" maxlength="5" autocomplete="off" placeholder="bv. 6A" value="${last ? esc(last.split("-")[0]) : "6A"}"></label><label>Nummer<input id="nr" type="number" min="1" max="40" inputmode="numeric" placeholder="bv. 14"></label></div>
   <div class="row" style="justify-content:center"><button class="btn gold big" id="in2">▶ Spelen</button></div>
   ${L.length ? `<h3 style="margin-top:22px">Al eens gespeeld op dit toestel</h3><div class="plist">${L.map(pid => `<span class="pitem"><button class="pbtn ${pid === last ? "last" : ""}" data-p="${esc(pid)}"><b>${esc(pLabel(pid))}</b><small>${known(pid)}/35 landen gekend</small></button><button class="pdel" data-d="${esc(pid)}" title="Speler wissen">✕</button></span>`).join("")}</div>` : ""}
   <details class="xfer"><summary>Voortgang van een ander toestel overzetten</summary><p class="small muted">Op het andere toestel: open het leerrapport en kopieer je voortgangscode. Plak die hier.</p><textarea id="code" rows="3" placeholder="EK2.…"></textarea><div class="row"><button class="btn alt" id="imp">Code inladen</button><span id="impmsg" class="small"></span></div></details>
@@ -351,7 +361,7 @@ function profileScreen(msg = "") {
       LS.set(BASE + ":" + o.p, JSON.stringify(o.s)); profileScreen(`Voortgang van <b>${esc(pLabel(o.p))}</b> ingeladen.`); }
     catch (e) { $("#impmsg").textContent = "Die code klopt niet. Kopieer ze opnieuw, helemaal."; }
   };
-  (last ? $("#nr") : $("#klas")).focus({ preventScroll: true });
+  $("#nr").focus({ preventScroll: true });
 }
 function start(pid) { loadProfile(pid); $("#who").hidden = false; $("#who").textContent = "👤 " + pLabel(pid); S.tour && !S.tour.over && S.me ? tour() : home(); }
 
